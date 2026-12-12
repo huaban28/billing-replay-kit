@@ -70,7 +70,7 @@ export const scenarios = [
     title: "Stale subscription.updated(active) delivered after subscription.deleted",
     customer: "cus_synthetic_1",
     leak: "Canceled user silently regains paid access. At $29/mo that is $348/yr leaked per affected user (10 users = $3,480/yr) until someone notices. Illustrative math, not a customer claim.",
-    fixHint: "Ignore events older than the last applied event for that subscription (compare event.created), and never resurrect a deleted subscription id.",
+    fixHint: "Re-fetch the subscription from Stripe and apply its current state instead of trusting payload order; as a fallback, ignore subscription events older than the last applied one and never resurrect a deleted subscription id.",
     steps: [
       { event: subscriptionEvent("evt_stale_created", "customer.subscription.created", 0, "active"),
         expect: { plan: "pro", access: "granted" } },

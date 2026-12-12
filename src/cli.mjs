@@ -17,14 +17,21 @@ import { runScenarios, formatReport, functionTarget, httpTarget } from "./runner
 function parseArgs(argv) {
   const args = {};
   for (let i = 0; i < argv.length; i++) {
-    if (argv[i].startsWith("--")) args[argv[i].slice(2)] = argv[++i];
+    if (!argv[i].startsWith("--")) continue;
+    const value = argv[i + 1];
+    if (value === undefined || value.startsWith("--")) {
+      console.error(`Missing value for ${argv[i]}`);
+      process.exit(2);
+    }
+    args[argv[i].slice(2)] = value;
+    i++;
   }
   return args;
 }
 
 function assertLocal(urlString, flag) {
   const url = new URL(urlString);
-  if (!["localhost", "127.0.0.1", "::1"].includes(url.hostname)) {
+  if (!["localhost", "127.0.0.1", "::1"].includes(url.hostname.replace(/^\[|\]$/g, ""))) {
     console.error(`Refusing --${flag} ${urlString}: Billing Replay only fires synthetic events at localhost.`);
     process.exit(2);
   }

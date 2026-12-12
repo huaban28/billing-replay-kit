@@ -64,10 +64,14 @@ export function createBuggyHandler() {
   };
 }
 
-export function createCorrectHandler() {
+export function createCorrectHandler({ retrieveSubscription } = {}) {
   const entitlements = new Map();
   const processedEventIds = new Set();
-  const lastAppliedCreated = new Map(); // subscription id -> newest event.created applied
+  // Ordering guard applies to subscription-status events only. Invoice
+  // events are a different stream: a late invoice.paid must still grant
+  // the credits the customer paid for, even if a newer subscription
+  // event was already applied.
+  const lastAppliedSubscriptionCreated = new Map();
   const deletedSubscriptions = new Set();
 
   const get = (customer) => {
@@ -76,55 +80,70 @@ export function createCorrectHandler() {
   };
 
   return {
-    handle(event) {
-      // Guard 1: idempotency — Stripe delivers at-least-once.
+    async handle(event) {
+      // Guard 1: idempotency — Stripe delivers at-least-once. Mark the
+      // event processed only AFTER it succeeds, so if handling throws,
+      // Stripe's retry is not deduped away and the event is not lost.
       if (processedEventIds.has(event.id)) return { status: 200, deduped: true };
-      processedEventIds.add(event.id);
 
       const obj = event.data.object;
       const ent = get(obj.customer);
       const subscriptionId = obj.object === "subscription" ? obj.id : obj.subscription;
+      const isSubscriptionEvent = event.type.startsWith("customer.subscription.");
 
-      // Guard 2: ordering — ignore events older than the newest one already
-      // applied for this subscription, and never resurrect a deleted sub.
-      const last = lastAppliedCreated.get(subscriptionId) ?? -Infinity;
-      if (event.created < last) return { status: 200, ignored: "stale" };
-      if (deletedSubscriptions.has(subscriptionId) && event.type !== "customer.subscription.deleted") {
-        return { status: 200, ignored: "subscription-deleted" };
-      }
-      lastAppliedCreated.set(subscriptionId, event.created);
-
-      switch (event.type) {
-        case "customer.subscription.created":
-        case "customer.subscription.updated":
-          if (obj.status === "active" || obj.status === "trialing") {
-            ent.plan = "pro";
-            ent.access = "granted";
-            ent.status = obj.status;
-          } else if (obj.status === "past_due") {
-            ent.status = "past_due"; // grace: keep access
-          } else if (obj.status === "canceled" || obj.status === "unpaid") {
-            ent.plan = "free";
-            ent.access = "revoked";
-            ent.status = obj.status;
+      if (isSubscriptionEvent) {
+        // Guard 2 (preferred): do not trust payload state or delivery
+        // order — re-fetch the subscription's current state from Stripe
+        // and apply that. Pass { retrieveSubscription: (id) =>
+        // stripe.subscriptions.retrieve(id) } in production.
+        // Fallback when no client is wired (this demo): ignore
+        // subscription events older than the newest one applied, and
+        // never resurrect a deleted subscription id.
+        let status = obj.status;
+        if (retrieveSubscription) {
+          const current = await retrieveSubscription(subscriptionId);
+          status = current.status;
+        } else {
+          const last = lastAppliedSubscriptionCreated.get(subscriptionId) ?? -Infinity;
+          if (event.created < last) {
+            processedEventIds.add(event.id);
+            return { status: 200, ignored: "stale" };
           }
-          break;
-        case "customer.subscription.deleted":
+          if (deletedSubscriptions.has(subscriptionId) && event.type !== "customer.subscription.deleted") {
+            processedEventIds.add(event.id);
+            return { status: 200, ignored: "subscription-deleted" };
+          }
+          lastAppliedSubscriptionCreated.set(subscriptionId, event.created);
+        }
+
+        if (event.type === "customer.subscription.deleted" || status === "canceled" || status === "unpaid") {
           deletedSubscriptions.add(subscriptionId);
           ent.plan = "free";
           ent.access = "revoked";
           ent.status = "canceled";
-          break;
-        case "invoice.paid":
+        } else if (status === "active" || status === "trialing") {
+          ent.plan = "pro";
+          ent.access = "granted";
+          ent.status = status;
+        } else if (status === "past_due") {
+          ent.status = "past_due"; // grace: keep access
+        }
+      } else if (event.type === "invoice.paid") {
+        // Credits are owed for a paid invoice even if it arrives late.
+        // But a paid invoice does not resurrect a deleted subscription.
+        ent.credits += CREDITS_PER_PAYMENT;
+        if (!deletedSubscriptions.has(subscriptionId)) {
           ent.plan = "pro";
           ent.access = "granted";
           ent.status = "active";
-          ent.credits += CREDITS_PER_PAYMENT;
-          break;
-        case "invoice.payment_failed":
+        }
+      } else if (event.type === "invoice.payment_failed") {
+        if (!deletedSubscriptions.has(subscriptionId)) {
           ent.status = "past_due"; // grace: keep plan/access until retries end
-          break;
+        }
       }
+
+      processedEventIds.add(event.id);
       return { status: 200 };
     },
     getEntitlement(customer) {

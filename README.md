@@ -93,10 +93,24 @@ regression fails the build; no `npm install` step needed.
 | `failed-renewal-grace` | `invoice.payment_failed`, then `subscription.deleted` after retries | Access kept during grace, revoked at the end |
 | `recovery-after-failure` | failure, then `invoice.paid` on retry | Access restored exactly once |
 
-The correct handler in [src/handlers.mjs](src/handlers.mjs) shows the three
-guards that pass: dedupe on `event.id`, ignore events older than the last
-applied `event.created` per subscription (and never resurrect a deleted
-subscription), and keep access during the `past_due` grace window.
+The correct handler in [src/handlers.mjs](src/handlers.mjs) shows the guards
+that pass: dedupe on `event.id` (marked processed only *after* handling
+succeeds, so a thrown handler doesn't lose Stripe's retry), re-fetch the
+subscription's current state from Stripe instead of trusting payload order
+(timestamp ordering is only the no-client fallback, and only for
+subscription-status events — a late `invoice.paid` still grants its
+credits), never resurrect a deleted subscription, and keep access during
+the `past_due` grace window.
+
+Stripe only, for now — Lemon Squeezy / Paddle / Polar sequences are not
+covered yet.
+
+## Why not just the Stripe CLI?
+
+`stripe trigger` / `stripe listen` send you individual events. They don't
+assert what your entitlement record should say after an out-of-order or
+redelivered *sequence*, and they don't fail your CI when a handler edit
+resurrects a canceled user. That assertion layer is this repo.
 
 ## Free vs paid
 
