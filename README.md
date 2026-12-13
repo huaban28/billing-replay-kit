@@ -20,7 +20,7 @@ Billing Replay fires synthetic event sequences at your handler and asserts the
 Requires Node ≥ 18. Zero dependencies — nothing to install.
 
 ```bash
-git clone <this-repo> && cd billing-replay
+git clone https://github.com/huaban28/billing-replay-kit.git && cd billing-replay-kit
 node src/cli.mjs demo        # or: npm run demo
 ```
 
