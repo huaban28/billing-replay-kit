@@ -149,3 +149,8 @@ npm run demo
 
 Built by Petalworks. Feedback and "this sequence bit me" reports welcome —
 especially from solo SaaS builders with live Stripe subscriptions.
+
+
+## Waitlist
+
+Want launch/update news? [Join the waitlist](https://petalworks.pages.dev/waitlist/?product=billing-replay&source=github-billing-replay) — one welcome email, then only real news. No spam, unsubscribe anytime.
